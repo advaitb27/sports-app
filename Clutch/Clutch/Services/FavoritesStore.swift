@@ -116,6 +116,34 @@ final class FavoritesStore {
         return false
     }
 
+    func mentionsFavoriteTeam(_ clip: HighlightClip) -> Bool {
+        let leagueFavorites = favoriteTeams(for: clip.league)
+        guard !leagueFavorites.isEmpty else { return false }
+
+        let normalizedClipAbbrs = Set(
+            clip.teamAbbreviations.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+        )
+
+        for team in leagueFavorites {
+            if normalizedClipAbbrs.contains(where: { team.matchesAbbreviation($0) }) {
+                return true
+            }
+
+            if Self.containsWholePhrase(team.name, in: clip.headline)
+                || Self.containsWholePhrase(team.shortName, in: clip.headline) {
+                return true
+            }
+
+            if let description = clip.description,
+               Self.containsWholePhrase(team.name, in: description)
+                || Self.containsWholePhrase(team.shortName, in: description) {
+                return true
+            }
+        }
+
+        return false
+    }
+
     func clearAll() {
         favoriteTeamIDs.removeAll()
     }

@@ -19,8 +19,21 @@ enum ESPNClientError: Error, LocalizedError, Sendable {
 
 struct ScoreboardBatchResult: Sendable {
     let gamesByLeague: [League: [Game]]
+    let highlights: [HighlightClip]
     let succeededLeagues: Set<League>
     let failedLeagues: [League: String]
+
+    init(
+        gamesByLeague: [League: [Game]],
+        highlights: [HighlightClip] = [],
+        succeededLeagues: Set<League>,
+        failedLeagues: [League: String]
+    ) {
+        self.gamesByLeague = gamesByLeague
+        self.highlights = highlights
+        self.succeededLeagues = succeededLeagues
+        self.failedLeagues = failedLeagues
+    }
 
     var allGames: [Game] {
         League.allCases.flatMap { gamesByLeague[$0] ?? [] }
@@ -29,6 +42,25 @@ struct ScoreboardBatchResult: Sendable {
 
 struct NewsBatchResult: Sendable {
     let articles: [NewsArticle]
+    let highlights: [HighlightClip]
+    let succeededLeagues: Set<League>
+    let failedLeagues: [League: String]
+
+    init(
+        articles: [NewsArticle],
+        highlights: [HighlightClip] = [],
+        succeededLeagues: Set<League>,
+        failedLeagues: [League: String]
+    ) {
+        self.articles = articles
+        self.highlights = highlights
+        self.succeededLeagues = succeededLeagues
+        self.failedLeagues = failedLeagues
+    }
+}
+
+struct HighlightsBatchResult: Sendable {
+    let highlights: [HighlightClip]
     let succeededLeagues: Set<League>
     let failedLeagues: [League: String]
 }
@@ -47,18 +79,23 @@ actor ESPNClient {
         return try Self.decodeScoreboard(data: data, league: league)
     }
 
+    func fetchScoreboardWithHighlights(league: League) async throws -> (games: [Game], highlights: [HighlightClip]) {
+        let data = try await fetchData(from: league.scoreboardURL)
+        return try Self.decodeScoreboardAndHighlights(data: data, league: league)
+    }
+
     func fetchAllScoreboards() async -> [Game] {
         let result = await fetchAllScoreboardsWithStatus()
         return result.allGames
     }
 
     func fetchAllScoreboardsWithStatus() async -> ScoreboardBatchResult {
-        await withTaskGroup(of: (League, Result<[Game], Error>).self) { group in
+        await withTaskGroup(of: (League, Result<(games: [Game], highlights: [HighlightClip]), Error>).self) { group in
             for league in League.allCases {
                 group.addTask {
                     do {
-                        let games = try await self.fetchScoreboard(league: league)
-                        return (league, .success(games))
+                        let decoded = try await self.fetchScoreboardWithHighlights(league: league)
+                        return (league, .success(decoded))
                     } catch {
                         return (league, .failure(error))
                     }
@@ -66,13 +103,15 @@ actor ESPNClient {
             }
 
             var gamesByLeague: [League: [Game]] = [:]
+            var combinedHighlights: [HighlightClip] = []
             var succeeded: Set<League> = []
             var failed: [League: String] = [:]
 
             for await (league, outcome) in group {
                 switch outcome {
-                case .success(let games):
-                    gamesByLeague[league] = games
+                case .success(let payload):
+                    gamesByLeague[league] = payload.games
+                    combinedHighlights.append(contentsOf: payload.highlights)
                     succeeded.insert(league)
                 case .failure(let error):
                     failed[league] = error.localizedDescription
@@ -81,6 +120,7 @@ actor ESPNClient {
 
             return ScoreboardBatchResult(
                 gamesByLeague: gamesByLeague,
+                highlights: Self.mergeAndDeduplicateHighlights(combinedHighlights),
                 succeededLeagues: succeeded,
                 failedLeagues: failed
             )
@@ -92,32 +132,39 @@ actor ESPNClient {
         return try Self.decodeNews(data: data, league: league)
     }
 
+    func fetchNewsWithHighlights(league: League) async throws -> (articles: [NewsArticle], highlights: [HighlightClip]) {
+        let data = try await fetchData(from: league.newsURL)
+        return try Self.decodeNewsAndHighlights(data: data, league: league)
+    }
+
     func fetchAllNews() async -> [NewsArticle] {
         let result = await fetchAllNewsWithStatus()
         return result.articles
     }
 
     func fetchAllNewsWithStatus() async -> NewsBatchResult {
-        await withTaskGroup(of: (League, Result<[NewsArticle], Error>).self) { group in
+        await withTaskGroup(of: (League, Result<(articles: [NewsArticle], highlights: [HighlightClip]), Error>).self) { group in
             for league in League.allCases {
                 group.addTask {
                     do {
-                        let articles = try await self.fetchNews(league: league)
-                        return (league, .success(articles))
+                        let decoded = try await self.fetchNewsWithHighlights(league: league)
+                        return (league, .success(decoded))
                     } catch {
                         return (league, .failure(error))
                     }
                 }
             }
 
-            var combined: [NewsArticle] = []
+            var combinedArticles: [NewsArticle] = []
+            var combinedHighlights: [HighlightClip] = []
             var succeeded: Set<League> = []
             var failed: [League: String] = [:]
 
             for await (league, outcome) in group {
                 switch outcome {
-                case .success(let leagueArticles):
-                    combined.append(contentsOf: leagueArticles)
+                case .success(let payload):
+                    combinedArticles.append(contentsOf: payload.articles)
+                    combinedHighlights.append(contentsOf: payload.highlights)
                     succeeded.insert(league)
                 case .failure(let error):
                     failed[league] = error.localizedDescription
@@ -125,11 +172,33 @@ actor ESPNClient {
             }
 
             return NewsBatchResult(
-                articles: Self.mergeAndDeduplicateNews(combined),
+                articles: Self.mergeAndDeduplicateNews(combinedArticles),
+                highlights: Self.mergeAndDeduplicateHighlights(combinedHighlights),
                 succeededLeagues: succeeded,
                 failedLeagues: failed
             )
         }
+    }
+
+    func fetchAllHighlightsWithStatus() async -> HighlightsBatchResult {
+        async let scoreboards = fetchAllScoreboardsWithStatus()
+        async let news = fetchAllNewsWithStatus()
+        let (scoreboardResult, newsResult) = await (scoreboards, news)
+
+        let merged = Self.mergeAndDeduplicateHighlights(scoreboardResult.highlights + newsResult.highlights)
+        let succeeded = scoreboardResult.succeededLeagues.union(newsResult.succeededLeagues)
+        var failed: [League: String] = [:]
+        for league in League.allCases where !succeeded.contains(league) {
+            failed[league] = scoreboardResult.failedLeagues[league]
+                ?? newsResult.failedLeagues[league]
+                ?? "Unable to load highlights."
+        }
+
+        return HighlightsBatchResult(
+            highlights: merged,
+            succeededLeagues: succeeded,
+            failedLeagues: failed
+        )
     }
 
     // MARK: - Networking Helper
@@ -153,6 +222,10 @@ actor ESPNClient {
     // MARK: - Pure Static Decoding & Merging
 
     static func decodeScoreboard(data: Data, league: League) throws -> [Game] {
+        try decodeScoreboardAndHighlights(data: data, league: league).games
+    }
+
+    static func decodeScoreboardAndHighlights(data: Data, league: League) throws -> (games: [Game], highlights: [HighlightClip]) {
         let decoder = JSONDecoder()
         let response: ESPNScoreboardResponse
         do {
@@ -163,6 +236,7 @@ actor ESPNClient {
 
         let events = response.events?.elements ?? []
         var games: [Game] = []
+        var highlights: [HighlightClip] = []
         games.reserveCapacity(events.count)
 
         for event in events {
@@ -254,13 +328,50 @@ actor ESPNClient {
                     venueName: nonEmpty(competition.venue?.fullName)
                 )
                 games.append(game)
+
+                // Extract live/recent game highlight clips
+                let teamAbbrs = deduplicatedStrings([awayTeam.abbreviation, homeTeam.abbreviation])
+                let matchupLabel = "\(awayTeam.abbreviation) vs \(homeTeam.abbreviation)"
+
+                for video in competition.highlights?.elements ?? [] {
+                    if let clip = mapVideoHighlight(
+                        video,
+                        league: league,
+                        fallbackDate: startDate,
+                        teamAbbreviations: teamAbbrs,
+                        matchupLabel: matchupLabel,
+                        isFromLiveGame: game.isLive
+                    ) {
+                        highlights.append(clip)
+                    }
+                }
+
+                for compHeadline in competition.headlines?.elements ?? [] {
+                    for video in compHeadline.video?.elements ?? [] {
+                        if let clip = mapVideoHighlight(
+                            video,
+                            league: league,
+                            fallbackHeadline: nonEmpty(compHeadline.shortLinkText) ?? nonEmpty(compHeadline.description),
+                            fallbackDate: startDate,
+                            teamAbbreviations: teamAbbrs,
+                            matchupLabel: matchupLabel,
+                            isFromLiveGame: game.isLive
+                        ) {
+                            highlights.append(clip)
+                        }
+                    }
+                }
             }
         }
 
-        return games
+        return (games: games, highlights: mergeAndDeduplicateHighlights(highlights))
     }
 
     static func decodeNews(data: Data, league: League) throws -> [NewsArticle] {
+        try decodeNewsAndHighlights(data: data, league: league).articles
+    }
+
+    static func decodeNewsAndHighlights(data: Data, league: League) throws -> (articles: [NewsArticle], highlights: [HighlightClip]) {
         let decoder = JSONDecoder()
         let response: ESPNNewsResponse
         do {
@@ -271,6 +382,7 @@ actor ESPNClient {
 
         let rawArticles = response.articles?.elements ?? []
         var articles: [NewsArticle] = []
+        var highlights: [HighlightClip] = []
         articles.reserveCapacity(rawArticles.count)
 
         for raw in rawArticles {
@@ -319,9 +431,101 @@ actor ESPNClient {
                 relatedTeamNames: teamNames
             )
             articles.append(article)
+
+            let matchupLabel: String? = teamAbbrs.count >= 2 ? "\(teamAbbrs[0]) vs \(teamAbbrs[1])" : nil
+
+            // 1. Embedded video clips on the article
+            for video in raw.video?.elements ?? [] {
+                if let clip = mapVideoHighlight(
+                    video,
+                    league: league,
+                    fallbackHeadline: headline,
+                    fallbackDescription: nonEmpty(raw.description),
+                    fallbackThumbnail: imageURL,
+                    fallbackDate: publishedAt,
+                    teamAbbreviations: teamAbbrs,
+                    matchupLabel: matchupLabel,
+                    isFromLiveGame: false
+                ) {
+                    highlights.append(clip)
+                }
+            }
+
+            // 2. Standalone Media article carrying direct video stream links
+            if let directVideoURL = extractDirectVideoURL(
+                source: raw.links?.source,
+                mobile: raw.links?.mobile
+            ) {
+                let clip = HighlightClip(
+                    id: "media-\(rawId)",
+                    league: league,
+                    headline: headline,
+                    description: nonEmpty(raw.description),
+                    thumbnailURL: imageURL,
+                    videoURL: directVideoURL,
+                    durationSeconds: raw.duration?.value ?? 0,
+                    publishedAt: publishedAt,
+                    teamAbbreviations: teamAbbrs,
+                    matchupLabel: matchupLabel,
+                    isFromLiveGame: false
+                )
+                highlights.append(clip)
+            }
         }
 
-        return mergeAndDeduplicateNews(articles)
+        return (
+            articles: mergeAndDeduplicateNews(articles),
+            highlights: mergeAndDeduplicateHighlights(highlights)
+        )
+    }
+
+    static func mergeAndDeduplicateHighlights(_ clips: [HighlightClip]) -> [HighlightClip] {
+        var mergedByKey: [String: HighlightClip] = [:]
+        var keyOrder: [String] = []
+
+        for clip in clips {
+            let key = highlightDeduplicationKey(for: clip)
+            if let existing = mergedByKey[key] {
+                let combinedAbbrs = deduplicatedStrings(existing.teamAbbreviations + clip.teamAbbreviations)
+                let preferredDate: Date?
+                switch (existing.publishedAt, clip.publishedAt) {
+                case (let lhs?, let rhs?): preferredDate = max(lhs, rhs)
+                case (let lhs?, nil): preferredDate = lhs
+                case (nil, let rhs?): preferredDate = rhs
+                case (nil, nil): preferredDate = nil
+                }
+
+                mergedByKey[key] = HighlightClip(
+                    id: existing.id,
+                    league: existing.league,
+                    headline: existing.headline,
+                    description: existing.description ?? clip.description,
+                    thumbnailURL: existing.thumbnailURL ?? clip.thumbnailURL,
+                    videoURL: existing.videoURL,
+                    durationSeconds: max(existing.durationSeconds, clip.durationSeconds),
+                    publishedAt: preferredDate,
+                    teamAbbreviations: combinedAbbrs,
+                    matchupLabel: existing.matchupLabel ?? clip.matchupLabel,
+                    isFromLiveGame: existing.isFromLiveGame || clip.isFromLiveGame
+                )
+            } else {
+                mergedByKey[key] = clip
+                keyOrder.append(key)
+            }
+        }
+
+        let unique = keyOrder.compactMap { mergedByKey[$0] }
+        return unique.sorted { lhs, rhs in
+            if lhs.isFromLiveGame != rhs.isFromLiveGame {
+                return lhs.isFromLiveGame && !rhs.isFromLiveGame
+            }
+            let lhsDate = lhs.publishedAt ?? .distantPast
+            let rhsDate = rhs.publishedAt ?? .distantPast
+            if lhsDate != rhsDate {
+                return lhsDate > rhsDate
+            }
+            return lhs.id < rhs.id
+        }
     }
 
     static func mergeAndDeduplicateNews(_ articles: [NewsArticle]) -> [NewsArticle] {
@@ -635,6 +839,131 @@ actor ESPNClient {
             }
         }
         return result
+    }
+
+    private static func mapVideoHighlight(
+        _ video: ESPNVideo,
+        league: League,
+        fallbackHeadline: String? = nil,
+        fallbackDescription: String? = nil,
+        fallbackThumbnail: URL? = nil,
+        fallbackDate: Date? = nil,
+        teamAbbreviations: [String],
+        matchupLabel: String?,
+        isFromLiveGame: Bool
+    ) -> HighlightClip? {
+        guard let videoURL = extractDirectVideoURL(
+            source: video.links?.source,
+            mobile: video.links?.mobile
+        ) else {
+            return nil
+        }
+
+        let headline = nonEmpty(video.headline)
+            ?? nonEmpty(video.title)
+            ?? nonEmpty(fallbackHeadline)
+            ?? matchupLabel
+            ?? "\(league.displayName) Highlight"
+
+        let description = nonEmpty(video.description)
+            ?? nonEmpty(video.caption)
+            ?? nonEmpty(fallbackDescription)
+
+        let thumbnailURL = upgradeToHTTPSURL(video.thumbnail)
+            ?? upgradeToHTTPSURL(video.posterImages?.defaultImage?.href)
+            ?? upgradeToHTTPSURL(video.posterImages?.full?.href)
+            ?? fallbackThumbnail
+
+        let publishedAt = parseFlexibleISO8601(
+            video.originalPublishDate ?? video.lastModified ?? video.date
+        ) ?? fallbackDate
+
+        let clipId = nonEmpty(video.id?.value)
+            ?? "\(league.rawValue)-clip-\(videoURL.absoluteString.lowercased())"
+
+        return HighlightClip(
+            id: clipId,
+            league: league,
+            headline: headline,
+            description: description,
+            thumbnailURL: thumbnailURL,
+            videoURL: videoURL,
+            durationSeconds: video.duration?.value ?? 0,
+            publishedAt: publishedAt,
+            teamAbbreviations: teamAbbreviations,
+            matchupLabel: matchupLabel,
+            isFromLiveGame: isFromLiveGame
+        )
+    }
+
+    private static func extractDirectVideoURL(
+        source: ESPNVideoSourceLinks?,
+        mobile: ESPNVideoMobileLinks?
+    ) -> URL? {
+        let prioritizedCandidates: [String?] = [
+            source?.HLS?.HD?.href,
+            source?.HLS?.href,
+            source?.HD?.href,
+            source?.full?.href,
+            source?.mezzanine?.href,
+            mobile?.streaming?.href,
+            mobile?.source?.href
+        ]
+
+        for candidate in prioritizedCandidates {
+            if let url = validatedDirectVideoURL(candidate, requireVideoExtension: false) {
+                return url
+            }
+        }
+
+        if let fallbackSourceURL = validatedDirectVideoURL(source?.href, requireVideoExtension: true) {
+            return fallbackSourceURL
+        }
+
+        return nil
+    }
+
+    private static func validatedDirectVideoURL(_ raw: String?, requireVideoExtension: Bool) -> URL? {
+        guard let url = upgradeToHTTPSURL(raw) else { return nil }
+        let ext = url.pathExtension.lowercased()
+        if ext == "html" || ext == "htm" {
+            return nil
+        }
+
+        let isVideoExtension = (ext == "m3u8" || ext == "mp4" || ext == "mov" || ext == "m4v")
+        if requireVideoExtension && !isVideoExtension {
+            return nil
+        }
+
+        let host = (url.host ?? "").lowercased()
+        if (host == "espn.com" || host == "www.espn.com") && !isVideoExtension {
+            return nil
+        }
+
+        return url
+    }
+
+    private static func upgradeToHTTPSURL(_ raw: String?) -> URL? {
+        guard var trimmed = nonEmpty(raw) else { return nil }
+        if trimmed.lowercased().hasPrefix("http://") {
+            trimmed = "https://" + trimmed.dropFirst("http://".count)
+        }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    private static func highlightDeduplicationKey(for clip: HighlightClip) -> String {
+        let normalizedURL = clip.videoURL.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normalizedURL.isEmpty {
+            return "url:\(normalizedURL)"
+        }
+        return "id:\(clip.id)"
     }
 
     private static func normalizeHexColor(_ raw: String?) -> String? {

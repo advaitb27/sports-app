@@ -514,4 +514,92 @@ enum DemoDataProvider {
             )
         ]
     }
+
+    static func mockHighlights(referenceDate: Date = Date()) -> [HighlightClip] {
+        guard let hlsPrimary = URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"),
+              let hlsSecondary = URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8") else {
+            return []
+        }
+
+        return [
+            HighlightClip(
+                id: "demo-hl-nba-1",
+                league: .nba,
+                headline: "LeBron drains step-back three in 2OT to put Lakers ahead at TD Garden",
+                description: "Clutch 26-footer with 42 seconds remaining gives Los Angeles a 128-127 edge over Boston.",
+                thumbnailURL: URL(string: "https://a.espncdn.com/i/teamlogos/nba/500/lal.png"),
+                videoURL: hlsPrimary,
+                durationSeconds: 42,
+                publishedAt: referenceDate.addingTimeInterval(-90),
+                teamAbbreviations: ["LAL", "BOS"],
+                matchupLabel: "LAL vs BOS",
+                isFromLiveGame: true
+            ),
+            HighlightClip(
+                id: "demo-hl-cfb-1",
+                league: .cfb,
+                headline: "Tre Harris hauls in 18-yard strike to put Ole Miss inside the Georgia 6",
+                description: "No. 14 Rebels threaten a fourth-quarter upset between the hedges.",
+                thumbnailURL: URL(string: "https://a.espncdn.com/i/teamlogos/ncaa/500/145.png"),
+                videoURL: hlsSecondary,
+                durationSeconds: 35,
+                publishedAt: referenceDate.addingTimeInterval(-240),
+                teamAbbreviations: ["MISS", "UGA"],
+                matchupLabel: "MISS vs UGA",
+                isFromLiveGame: true
+            ),
+            HighlightClip(
+                id: "demo-hl-mlb-1",
+                league: .mlb,
+                headline: "Yankees load the bases in the bottom of the 9th with two outs vs. Dodgers",
+                description: "Full-count drama in the Bronx with Aaron Judge representing the winning run.",
+                thumbnailURL: URL(string: "https://a.espncdn.com/i/teamlogos/mlb/500/nyy.png"),
+                videoURL: hlsPrimary,
+                durationSeconds: 51,
+                publishedAt: referenceDate.addingTimeInterval(-420),
+                teamAbbreviations: ["LAD", "NYY"],
+                matchupLabel: "LAD vs NYY",
+                isFromLiveGame: true
+            ),
+            HighlightClip(
+                id: "demo-hl-nfl-1",
+                league: .nfl,
+                headline: "Josh Allen escapes the pocket on 3rd down to extend Buffalo's final drive",
+                description: "Bills cross midfield trailing Kansas City by three late in the 4th quarter.",
+                thumbnailURL: URL(string: "https://a.espncdn.com/i/teamlogos/nfl/500/buf.png"),
+                videoURL: hlsSecondary,
+                durationSeconds: 38,
+                publishedAt: referenceDate.addingTimeInterval(-600),
+                teamAbbreviations: ["KC", "BUF"],
+                matchupLabel: "KC vs BUF",
+                isFromLiveGame: true
+            ),
+            HighlightClip(
+                id: "demo-hl-nba-2",
+                league: .nba,
+                headline: "Cade Cunningham slices through the lane for an and-one finish",
+                description: "Detroit extends its third-quarter cushion behind Cunningham's 28-point night.",
+                thumbnailURL: URL(string: "https://a.espncdn.com/i/teamlogos/nba/500/det.png"),
+                videoURL: hlsPrimary,
+                durationSeconds: 29,
+                publishedAt: referenceDate.addingTimeInterval(-1500),
+                teamAbbreviations: ["CHA", "DET"],
+                matchupLabel: "CHA vs DET",
+                isFromLiveGame: true
+            ),
+            HighlightClip(
+                id: "demo-hl-mlb-2",
+                league: .mlb,
+                headline: "Shohei Ohtani rips a two-run double into the right-center gap",
+                description: "Dodgers strike early in the Bronx behind Ohtani's 112 mph laser.",
+                thumbnailURL: URL(string: "https://a.espncdn.com/i/teamlogos/mlb/500/lad.png"),
+                videoURL: hlsSecondary,
+                durationSeconds: 47,
+                publishedAt: referenceDate.addingTimeInterval(-2700),
+                teamAbbreviations: ["LAD", "NYY"],
+                matchupLabel: "LAD vs NYY",
+                isFromLiveGame: false
+            )
+        ]
+    }
 }

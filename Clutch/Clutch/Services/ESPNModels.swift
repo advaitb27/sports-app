@@ -138,6 +138,14 @@ struct ESPNCompetition: Decodable, Sendable {
     let broadcasts: [ESPNBroadcast]?
     let geoBroadcasts: [ESPNGeoBroadcast]?
     let situation: ESPNSituation?
+    let highlights: LossyArray<ESPNVideo>?
+    let headlines: LossyArray<ESPNCompetitionHeadline>?
+}
+
+struct ESPNCompetitionHeadline: Decodable, Sendable {
+    let description: String?
+    let shortLinkText: String?
+    let video: LossyArray<ESPNVideo>?
 }
 
 struct ESPNVenue: Decodable, Sendable {
@@ -250,22 +258,77 @@ struct ESPNNewsResponse: Decodable, Sendable {
 struct ESPNArticle: Decodable, Sendable {
     let id: FlexibleString?
     let dataSourceIdentifier: String?
+    let type: String?
     let headline: String?
     let description: String?
     let published: String?
     let lastModified: String?
+    let duration: FlexibleInt?
     let links: ESPNArticleLinks?
     let images: [ESPNArticleImage]?
     let categories: [ESPNArticleCategory]?
+    let video: LossyArray<ESPNVideo>?
 }
 
 struct ESPNArticleLinks: Decodable, Sendable {
     let web: ESPNLinkHref?
-    let mobile: ESPNLinkHref?
+    let mobile: ESPNVideoMobileLinks?
+    let source: ESPNVideoSourceLinks?
 }
 
 struct ESPNLinkHref: Decodable, Sendable {
     let href: String?
+}
+
+// MARK: - Video / Highlight DTOs
+
+struct ESPNVideo: Decodable, Sendable {
+    let id: FlexibleString?
+    let headline: String?
+    let title: String?
+    let description: String?
+    let caption: String?
+    let thumbnail: String?
+    let posterImages: ESPNVideoPosterImages?
+    let duration: FlexibleInt?
+    let originalPublishDate: String?
+    let lastModified: String?
+    let date: String?
+    let links: ESPNVideoLinks?
+}
+
+struct ESPNVideoPosterImages: Decodable, Sendable {
+    let defaultImage: ESPNLinkHref?
+    let full: ESPNLinkHref?
+
+    enum CodingKeys: String, CodingKey {
+        case defaultImage = "default"
+        case full
+    }
+}
+
+struct ESPNVideoLinks: Decodable, Sendable {
+    let source: ESPNVideoSourceLinks?
+    let mobile: ESPNVideoMobileLinks?
+}
+
+struct ESPNVideoSourceLinks: Decodable, Sendable {
+    let HLS: ESPNVideoHLSLinks?
+    let HD: ESPNLinkHref?
+    let full: ESPNLinkHref?
+    let mezzanine: ESPNLinkHref?
+    let href: String?
+}
+
+struct ESPNVideoHLSLinks: Decodable, Sendable {
+    let href: String?
+    let HD: ESPNLinkHref?
+}
+
+struct ESPNVideoMobileLinks: Decodable, Sendable {
+    let href: String?
+    let streaming: ESPNLinkHref?
+    let source: ESPNLinkHref?
 }
 
 struct ESPNArticleImage: Decodable, Sendable {
