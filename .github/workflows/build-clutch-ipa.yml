@@ -1,0 +1,46 @@
+name: Build Clutch Unsigned IPA
+
+on:
+  push:
+    paths:
+      - "Clutch/**"
+      - ".github/workflows/build-clutch-ipa.yml"
+  pull_request:
+    paths:
+      - "Clutch/**"
+      - ".github/workflows/build-clutch-ipa.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iPadOS IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK info
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build unsigned Clutch.ipa
+        run: |
+          chmod +x Clutch/scripts/build_unsigned_ipa.sh
+          ./Clutch/scripts/build_unsigned_ipa.sh
+
+      - name: Verify IPA bundle structure
+        run: |
+          unzip -l Clutch/build/Clutch.ipa | head -n 40
+          unzip -l Clutch/build/Clutch.ipa | grep -q "Payload/Clutch.app/Clutch"
+          unzip -l Clutch/build/Clutch.ipa | grep -q "Payload/Clutch.app/Info.plist"
+
+      - name: Upload Clutch.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Clutch-ipa
+          path: Clutch/build/Clutch.ipa
+          if-no-files-found: error
+          retention-days: 30
